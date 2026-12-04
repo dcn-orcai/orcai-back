@@ -1,0 +1,14 @@
+[project]
+name = "orcai-back"
+version = "0.1.0"
+requires-python = ">=3.13"
+dependencies = [
+  "alembic>=1.16", "argon2-cffi>=25.1", "email-validator>=2.2", "fastapi>=0.165", "httpx>=0.28",
+  "mcp==2.3.0", "pillow>=13", "psycopg[binary,pool]>=3.3", "pydantic-settings>=2.6",
+  "python-multipart>=0.0.20", "sqlalchemy>=2.1", "uvicorn>=0.55",
+]
+[dependency-groups]
+dev = ["pytest>=8", "httpx2"]
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

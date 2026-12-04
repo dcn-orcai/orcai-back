@@ -1,0 +1,66 @@
+name: orcai-back
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment: { POSTGRES_USER: orcai, POSTGRES_PASSWORD: orcai, POSTGRES_DB: orcai }
+    volumes: [db:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U orcai"], interval: 2s, retries: 30 }
+
+  # Sem rede. Só conversa com a API pelo socket em um volume.
+  compiler:
+    build: ./compiler
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    mem_limit: 2500m
+    tmpfs: ["/tmp:size=600m,mode=1777"]
+    volumes: [socket:/run/orcai]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.socket(socket.AF_UNIX).connect('/run/orcai/compiler.sock')"]
+      interval: 2s
+      retries: 15
+
+  api:
+    build: .
+    env_file: [{ path: .env, required: false }]
+    volumes: [socket:/run/orcai]
+    ports: ["127.0.0.1:8801:8080"]
+    networks:
+      default:
+      orcai: { aliases: [orcai-api] }
+    depends_on:
+      db: { condition: service_healthy }
+      compiler: { condition: service_healthy }
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/health')"]
+      interval: 2s
+      retries: 30
+
+  # E-mails locais: http://localhost:8025
+  mailpit:
+    image: axllent/mailpit:latest
+    ports: ["127.0.0.1:8025:8025"]
+
+  # Backup diário, com retenção de 30 dias (RNF-17)
+  backup:
+    image: postgres:17-alpine
+    environment: { PGHOST: db, PGUSER: orcai, PGPASSWORD: orcai, PGDATABASE: orcai }
+    volumes: [backups:/backups, "./scripts/backup.sh:/backup.sh:ro"]
+    command: ["sh", "/backup.sh"]
+    depends_on:
+      db: { condition: service_healthy }
+    restart: unless-stopped
+
+volumes:
+  db:
+  socket:
+  backups:
+
+networks:
+  orcai:
+    name: orcai

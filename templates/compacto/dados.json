@@ -1,0 +1,33 @@
+{
+  "numero": "",
+  "data": "2026-01-01",
+  "validade_dias": 10,
+  "mostrar_capa": false,
+  "titulo": "Título da proposta",
+  "subtitulo": "Resumo do fornecimento",
+  "emitente": {
+    "nome": "DCN Engenharia Industrial",
+    "logo": "logo.png"
+  },
+  "cliente": {
+    "nome": "Nome do cliente"
+  },
+  "descricao": "Descreva aqui o objeto desta proposta e o que está incluído.",
+  "itens": [
+    {
+      "descricao": "Descrição do item",
+      "quantidade": "1",
+      "unidade": "un",
+      "preco_unitario": "0.00"
+    }
+  ],
+  "prazo": "Informe aqui o prazo.",
+  "condicoes_pagamento": [
+    {
+      "texto": "Informe aqui as condições de pagamento."
+    }
+  ],
+  "observacoes": [
+    "Informe aqui as observações."
+  ]
+}
