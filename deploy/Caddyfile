@@ -1,0 +1,18 @@
+{$SITE_DOMAIN} {
+	encode gzip
+	request_body {
+		max_size 6MB
+	}
+	reverse_proxy front:8000
+}
+
+{$API_DOMAIN} {
+	encode gzip
+	request_body {
+		max_size 8MB
+	}
+	# A API do front é interna.
+	@interno path /api /api/*
+	respond @interno 404
+	reverse_proxy api:8080
+}

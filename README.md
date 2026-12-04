@@ -29,10 +29,38 @@ Com `AUTO_LOGIN=true` (padrão), o site entra sozinho em uma conta única, e a t
 Todo visitante vê, altera e exclui os mesmos arquivos. Para exigir login, use `AUTO_LOGIN=false` no `.env`
 e exclua a conta `AUTO_LOGIN_EMAIL` ou troque a senha dela.
 
-## Produção
+## Produção com Docker
 
-- Use um proxy com HTTPS na frente e `ENVIRONMENT=production`. A API não inicia com HTTP ou chaves locais.
-- Defina `FORWARDED_ALLOW_IPS` com o IP do proxy. Não publique `/api` na internet.
-- Troque a senha do Postgres. Copie o volume `backups` para outro lugar.
-- O limite de requisições fica em memória: rode um processo da API.
+Precisa de um servidor Linux com Docker, as portas 80 e 443 livres e dois domínios apontados para ele.
+
+```
+git clone https://github.com/dcn-orcai/orcai-back.git
+git clone https://github.com/dcn-orcai/orcai-front.git
+cd orcai-back
+sh deploy/gerar-env.sh orcai.exemplo.com.br api.orcai.exemplo.com.br
+make prod-up
+```
+
+O `compose.prod.yaml` sobe tudo: site, API, compilador, banco, backup e Caddy (HTTPS automático).
+O endereço MCP é `https://<domínio da API>/mcp`.
+
+- **Atualizar:** `git pull` nos dois repositórios e `make prod-up`. As migrações rodam sozinhas.
+- **Já tem proxy:** deixe `COMPOSE_PROFILES=` vazio. O site fica em `127.0.0.1:8800` e a API em `127.0.0.1:8801`
+  (mude com `SITE_PORT` e `API_PORT`). O proxy deve manter o `Host`, enviar `X-Forwarded-For`, aceitar 8 MB
+  e bloquear `/api` no domínio da API.
+- **Imagens prontas:** defina `API_IMAGE`, `COMPILER_IMAGE` e `FRONT_IMAGE` para usar um registro.
+- **Não mude `POSTGRES_PASSWORD` depois do primeiro início.** O banco guarda a senha inicial.
+- O limite de requisições fica em memória: rode um container da API.
 - Migração nova: `alembic revision --autogenerate -m "..."`.
+
+### Backup
+
+Um por dia, por 30 dias, no volume `orcai_backups`. Copie esse volume para outro lugar. Para restaurar
+(troca todos os dados atuais):
+
+```
+C="docker compose -f compose.prod.yaml --env-file .env.prod"
+$C stop api front
+$C exec backup sh -c 'pg_restore --clean --if-exists -d orcai /backups/orcai-AAAA-MM-DD.dump'
+$C start api front
+```

@@ -1,0 +1,124 @@
+# Produção em um servidor com Docker. Use: make prod-up
+name: orcai
+
+x-base: &base
+  restart: unless-stopped
+  logging: { driver: json-file, options: { max-size: 10m, max-file: "3" } }
+
+x-app: &app
+  <<: *base
+  read_only: true
+  tmpfs: ["/tmp:size=256m,mode=1777"]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  db:
+    <<: *base
+    image: postgres:17-alpine
+    environment: { POSTGRES_USER: orcai, POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?}", POSTGRES_DB: orcai }
+    volumes: [db:/var/lib/postgresql/data]
+    networks: [dados]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U orcai"], interval: 5s, retries: 30 }
+
+  # Sem rede. Só conversa com a API pelo socket em um volume.
+  compiler:
+    <<: *app
+    build: ./compiler
+    image: ${COMPILER_IMAGE:-orcai-compiler}
+    network_mode: none
+    pids_limit: 128
+    mem_limit: 2500m
+    tmpfs: ["/tmp:size=600m,mode=1777"]
+    volumes: [socket:/run/orcai]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.socket(socket.AF_UNIX).connect('/run/orcai/compiler.sock')"]
+      interval: 5s
+      retries: 15
+
+  api:
+    <<: *app
+    build: .
+    image: ${API_IMAGE:-orcai-api}
+    environment:
+      ENVIRONMENT: production
+      PUBLIC_URL: https://${API_DOMAIN:?}
+      FRONT_URL: https://${SITE_DOMAIN:?}
+      DATABASE_URL: postgresql+psycopg://orcai:${POSTGRES_PASSWORD}@db:5432/orcai
+      INTERNAL_KEY: ${INTERNAL_KEY:?}
+      SIGNING_KEY: ${SIGNING_KEY:?}
+      AUTO_LOGIN: ${AUTO_LOGIN:-true}
+      AUTO_LOGIN_EMAIL: ${AUTO_LOGIN_EMAIL:-local@orcai.app}
+      AUTO_LOGIN_PASSWORD: ${AUTO_LOGIN_PASSWORD:?}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      SMTP_HOST: ${SMTP_HOST:-localhost}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_STARTTLS: ${SMTP_STARTTLS:-true}
+      MAIL_FROM: ${MAIL_FROM:-Orçaí <nao-responda@orcai.local>}
+      FORWARDED_ALLOW_IPS: &proxies 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+    volumes: [socket:/run/orcai]
+    ports: ["127.0.0.1:${API_PORT:-8801}:8080"]
+    networks: [dados, web]
+    depends_on:
+      db: { condition: service_healthy }
+      compiler: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/health')"]
+      interval: 5s
+      retries: 30
+
+  front:
+    <<: *app
+    build: "${FRONT_CONTEXT:-../orcai-front}"  # pasta ao lado ou endereço git
+    image: ${FRONT_IMAGE:-orcai-front}
+    environment:
+      ENVIRONMENT: production
+      BACK_URL: http://api:8080
+      FRONT_URL: https://${SITE_DOMAIN:?}
+      INTERNAL_KEY: ${INTERNAL_KEY:?}
+      CONTACT_EMAIL: ${CONTACT_EMAIL:-}
+      FORWARDED_ALLOW_IPS: *proxies
+    ports: ["127.0.0.1:${SITE_PORT:-8800}:8000"]
+    networks: [web]
+    depends_on:
+      api: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/saude')"]
+      interval: 5s
+      retries: 30
+
+  # HTTPS automático. Se o servidor já tem proxy, tire "proxy" de COMPOSE_PROFILES.
+  proxy:
+    <<: *base
+    image: caddy:2-alpine
+    profiles: [proxy]
+    environment: { API_DOMAIN: "${API_DOMAIN:?}", SITE_DOMAIN: "${SITE_DOMAIN:?}" }
+    ports: ["${HTTP_PORT:-80}:80", "${HTTPS_PORT:-443}:443"]
+    volumes: ["./deploy/Caddyfile:/etc/caddy/Caddyfile:ro", "caddy:/data"]
+    networks: [web]
+    depends_on:
+      front: { condition: service_healthy }
+
+  # Backup diário, com retenção de 30 dias
+  backup:
+    <<: *base
+    image: postgres:17-alpine
+    environment: { PGHOST: db, PGUSER: orcai, PGPASSWORD: "${POSTGRES_PASSWORD:?}", PGDATABASE: orcai }
+    volumes: [backups:/backups, "./scripts/backup.sh:/backup.sh:ro"]
+    command: ["sh", "/backup.sh"]
+    networks: [dados]
+    depends_on:
+      api: { condition: service_healthy }
+
+volumes:
+  db:
+  socket:
+  backups:
+  caddy:
+
+networks:
+  dados: { internal: true }
+  web:
